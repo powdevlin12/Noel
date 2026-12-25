@@ -1,0 +1,533 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Giáng Sinh An Lành</title>
+<meta name="claude:search" content="Thiệp Giáng sinh tương tác với cây thông Noel 3D và một lời chúc ngắn gửi người thương. Người xem kéo để xoay cây và bấm nút để xem lại màn thắp đèn. Phong cách sơn mài: nền đỏ son, vầng trăng dát vàng, tuyết rơi, sàn bóng phản chiếu. Còn gọi là thiệp Noel, Christmas card, Christmas tree.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Alegreya:ital,wght@0,500;1,500&family=Yeseva+One&display=swap" rel="stylesheet">
+<style>
+  :root { --egg: #f8ecd4; --gold: #f0c46c; --wine: #1c0307; }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { height: 100%; }
+  body {
+    background: radial-gradient(circle at 70% 40%, #7d1118, var(--wine) 75%);
+    color: var(--egg);
+    font: 500 1.25rem/1.6 Alegreya, Georgia, serif;
+    overflow: hidden;
+  }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+  canvas:active { cursor: grabbing; }
+
+  main {
+    position: fixed; inset: 0; pointer-events: none;
+    display: flex; flex-direction: column; justify-content: center; align-items: flex-start;
+    padding: 0 0 4vh clamp(2rem, 6.5vw, 8rem);
+  }
+  h1 {
+    font: 400 clamp(3.2rem, 7.6vw, 8.4rem)/1.12 "Yeseva One", Georgia, serif;
+    letter-spacing: -.015em;
+  }
+  h1 span { display: block; }
+  h1 span + span { color: var(--gold); padding-left: .62em; }
+  p { max-width: 25em; margin-top: 1.5rem; text-wrap: pretty; }
+  p + p { margin-top: .7rem; font-style: italic; color: var(--gold); }
+  button {
+    pointer-events: auto; cursor: pointer; margin-top: 1.8rem; padding: .55em 1.3em .6em;
+    font: inherit; font-size: 1.05rem; color: var(--egg);
+    background: #1c030799; border: 1px solid #f0c46c88; border-radius: 2px;
+    transition: background .25s, color .25s;
+  }
+  button:hover { background: var(--gold); color: var(--wine); }
+  button:focus-visible { outline: 2px solid var(--egg); outline-offset: 4px; }
+
+  .rise { opacity: 0; transform: translateY(.5em); }
+  .lit .rise {
+    opacity: 1; transform: none;
+    transition: opacity 1.3s ease, transform 1.5s cubic-bezier(.16, 1, .3, 1);
+    transition-delay: calc(var(--i) * .28s);
+  }
+
+  @media (max-aspect-ratio: 11/10) {
+    main { justify-content: flex-end; align-items: center; text-align: center; padding: 0 1.4rem max(1.6rem, 3.5vh); }
+    h1 { font-size: clamp(2.5rem, min(12.5vw, 7.4vh), 6rem); }
+    h1 span + span { padding-left: 0; }
+    p { font-size: clamp(1rem, 2.1vh, 1.5rem); line-height: 1.45; margin-top: .7rem; }
+    p + p { margin-top: .35rem; }
+    button { margin-top: 1rem; font-size: 1rem; }
+  }
+  @media (min-aspect-ratio: 11/10) and (max-height: 520px) {
+    h1 { font-size: 2.9rem; }
+    p { font-size: 1rem; line-height: 1.4; max-width: 22em; margin-top: .6rem; }
+    button { margin-top: .8rem; font-size: .95rem; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .rise, .lit .rise { transition: none; transform: none; }
+  }
+</style>
+</head>
+<body>
+<canvas id="c" role="img" aria-label="Cây thông Noel lấp lánh ánh đèn, treo châu đỏ và vàng, ngôi sao trên đỉnh, quà dưới gốc, tuyết rơi trước vầng trăng dát vàng"></canvas>
+<main>
+  <h1><span class="rise" style="--i:0">Giáng Sinh</span><span class="rise" style="--i:1">An Lành</span></h1>
+  <p class="rise" style="--i:3">Gửi người thương,<br>Anh làm bù cho cc nha.<br>Chúc cc tối ni vui vẻ.</p>
+  <p class="rise" style="--i:4">lớp diu cc</p>
+  <button class="rise" style="--i:5" id="again">Thắp đèn lại</button>
+</main>
+
+<script>
+(() => {
+const canvas = document.getElementById('c');
+const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const showText = () => document.body.classList.add('lit');
+const gl = canvas.getContext('webgl2', { antialias: true, alpha: false });
+if (!gl) { canvas.remove(); document.getElementById('again').remove(); showText(); return; }
+
+/* ---------- small helpers ---------- */
+let seed = 20261225;
+const rnd = () => { // mulberry32: same tree every visit
+  let t = seed += 0x6D2B79F5;
+  t = Math.imul(t ^ t >>> 15, t | 1); t ^= t + Math.imul(t ^ t >>> 7, t | 61);
+  return ((t ^ t >>> 14) >>> 0) / 4294967296;
+};
+const range = (a, b) => a + (b - a) * rnd();
+const add = (a, b, k = 1) => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k];
+const cross = (a, b) => [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]];
+const norm = a => { const l = Math.hypot(...a) || 1; return [a[0]/l, a[1]/l, a[2]/l]; };
+const TAU = Math.PI * 2;
+
+/* ---------- fir branches and needles ---------- */
+const BASE = .62, TALL = 2.75;
+const reach = t => 1.3 * Math.pow(1 - t, .88) + .07;
+const small = Math.min(innerWidth, innerHeight) < 600;
+const needles = [], tips = [];
+const density = small ? 120 : 185;
+
+function twig(at, len, frost, core) {
+  const n = Math.ceil(len * density);
+  for (let i = 0; i < n; i++) {
+    const s = (i + rnd()) / n, p = at(s), q = at(s + .02);
+    const fwd = norm(add(q, p, -1));
+    const out = norm(add([range(-1, 1), range(-1, 1), range(-1, 1)], [0, .25, 0]));
+    const dir = norm(add(add([0, 0, 0], fwd, .75), out));
+    const l = range(.045, .078);
+    const snow = dir[1] > .15 && rnd() < frost * (.25 + s) ? range(.35, .95) : 0;
+    needles.push({ p, d: [dir[0]*l, dir[1]*l, dir[2]*l], snow, shade: core + (1 - core) * s });
+  }
+}
+
+const BRANCHES = 340;
+for (let i = 0; i < BRANCHES; i++) {
+  const t = 1 - Math.pow(1 - (i + .5) / BRANCHES, .6);
+  const tier = 1 - (t * 9 % 1);
+  const L = reach(t) * (.76 + .26 * tier) * range(.9, 1.06);
+  const a = i * 2.39996 + range(-.2, .2), dir = [Math.cos(a), 0, Math.sin(a)], side = [-dir[2], 0, dir[0]];
+  const y0 = BASE + t * TALL, droop = .55 * (1 - t) - .75 * t * t * t, lift = .33;
+  const at = s => [dir[0]*L*s, y0 - droop*L*s + lift*L*s*s, dir[2]*L*s];
+  const frost = rnd() < .6 ? range(.25, .75) : .06;
+  twig(at, L, frost, .1);
+  const pairs = Math.round(3 + L * 8);
+  for (let j = 0; j < pairs; j++) for (const sg of [-1, 1]) {
+    const s = .16 + .8 * (j + rnd() * .5) / pairs, o = at(s), tl = (1 - s) * .5 * L + .07;
+    const d = norm(add(add([0, range(-.16, .1), 0], dir, .85), side, sg * range(.6, .95)));
+    twig(u => [o[0] + d[0]*tl*u, o[1] + d[1]*tl*u - .1*tl*u*u, o[2] + d[2]*tl*u], tl, frost, .12 + s * .75);
+  }
+  if (t < .93) tips.push({ p: at(.93), t });
+}
+for (let i = 0; i < 5; i++) { // leader shoot under the star
+  const a = i / 5 * TAU;
+  twig(s => [Math.cos(a)*.05*s, 3.2 + .22*s, Math.sin(a)*.05*s], .24, .2, .5);
+}
+
+// silhouette radius at height y (branch tips sit lower than their roots)
+const skin = y => {
+  let r = .5;
+  for (let i = 0; i < 6; i++) r = reach(Math.min(1, Math.max(0, (y + .2 * r - BASE) / TALL)));
+  return r;
+};
+
+/* ---------- fairy lights, then bake their glow into the needles ---------- */
+const lights = [];
+const LIGHTS = 250;
+for (let i = 0; i < LIGHTS; i++) {
+  const u = 1 - Math.pow(1 - i / LIGHTS, .62), y = .42 + u * 2.86;
+  const a = i * .335 + range(-.05, .05), r = skin(y) * range(.86, .97);
+  lights.push([Math.cos(a) * r, y, Math.sin(a) * r]);
+}
+const N = needles.length, nData = new Float32Array(N * 9);
+needles.forEach((n, i) => {
+  let glow = 0;
+  for (const l of lights) {
+    const dy = l[1] - n.p[1];
+    if (dy > .4 || dy < -.4) continue;
+    const dx = l[0] - n.p[0], dz = l[2] - n.p[2];
+    glow += 1 / (1 + (dx*dx + dy*dy + dz*dz) * 520);
+  }
+  nData.set([...n.p, ...n.d, n.snow, n.shade, glow], i * 9);
+});
+
+/* ---------- solid geometry: baubles, star, garland, gifts ---------- */
+const solid = []; // pos3 normal3 color3 gloss metal glow
+const RED = [.55, .012, .02], GOLD = [.95, .56, .15], EGG = [.86, .76, .58], PINE = [.012, .13, .075], INK = [.02, .006, .008];
+const vert = (p, n, c, gloss, metal, glow = 0) => solid.push(...p, ...n, ...c, gloss, metal, glow);
+
+function lathe(o, prof, seg, ...mat) {
+  const ring = (k, a) => {
+    const [r, y] = prof[k], A = prof[Math.max(0, k-1)], B = prof[Math.min(prof.length-1, k+1)];
+    const nr = B[1] - A[1], ny = A[0] - B[0], c = Math.cos(a), s = Math.sin(a);
+    return [[o[0] + r*c, o[1] + y, o[2] + r*s], norm([nr*c, ny, nr*s])];
+  };
+  for (let k = 0; k < prof.length - 1; k++) for (let j = 0; j < seg; j++) {
+    const a = j / seg * TAU, b = (j + 1) / seg * TAU;
+    const q = [ring(k, a), ring(k, b), ring(k+1, b), ring(k+1, a)];
+    for (const i of [0, 1, 2, 0, 2, 3]) vert(...q[i], ...mat);
+  }
+}
+function strip(at, wide, n, ...mat) {
+  const node = i => {
+    const p = at(i / n), w = wide(i / n), tan = add(at((i + .5) / n), at((i - .5) / n), -1);
+    const nn = norm(cross(tan, w));
+    return [[add(p, w), nn], [add(p, w, -1), nn]];
+  };
+  for (let i = 0; i < n; i++) {
+    const [a, b] = node(i), [c, d] = node(i + 1);
+    for (const v of [a, b, c, c, b, d]) vert(...v, ...mat);
+  }
+}
+function star(o, R, yaw, ...mat) {
+  const c = Math.cos(yaw), s = Math.sin(yaw), put = (x, y, z) => [o[0] + x*c + z*s, o[1] + y, o[2] - x*s + z*c];
+  const pt = i => { const r = i % 2 ? R * .42 : R, a = Math.PI/2 + i * Math.PI/5; return put(Math.cos(a)*r, Math.sin(a)*r, 0); };
+  for (const z of [R * .32, -R * .32]) for (let i = 0; i < 10; i++) {
+    const m = put(0, 0, z), a = pt(i), b = pt(i + 1);
+    let n = norm(cross(add(a, m, -1), add(b, m, -1)));
+    if (z < 0) n = n.map(v => -v);
+    vert(m, n, ...mat); vert(a, n, ...mat); vert(b, n, ...mat);
+  }
+}
+function box(o, h, yaw, ...mat) {
+  const c = Math.cos(yaw), s = Math.sin(yaw), rot = v => [v[0]*c + v[2]*s, v[1], -v[0]*s + v[2]*c];
+  for (let ax = 0; ax < 3; ax++) for (const sg of [-1, 1]) {
+    const n = [0, 0, 0]; n[ax] = sg;
+    const cor = (u, v) => { const p = [0, 0, 0]; p[ax] = sg*h[ax]; p[(ax+1)%3] = u*h[(ax+1)%3]; p[(ax+2)%3] = v*h[(ax+2)%3]; return add(o, rot(p)); };
+    for (const [u, v] of [[-1,-1],[1,-1],[1,1],[-1,-1],[1,1],[-1,1]]) vert(cor(u, v), rot(n), ...mat);
+  }
+}
+
+lathe([0, 0, 0], [[.1, 0], [.085, 1], [.05, 2.3], [.012, 3.42]], 10, [.07, .03, .015], .05, 0);
+lathe([0, 0, 0], [[.2, 0], [.27, .03], [.33, .3], [.36, .32], [.34, .35], [.05, .3]], 40, GOLD, .9, 1);
+
+const hung = [], kinds = [RED, GOLD, RED, EGG, GOLD, RED];
+tips.map(t => [rnd(), t]).sort((a, b) => a[0] - b[0]).forEach(([, { p, t }]) => {
+  const gap = .4 - .16 * t;
+  if (hung.some(h => Math.hypot(h[0]-p[0], h[1]-p[1], h[2]-p[2]) < gap)) return;
+  hung.push(p);
+  const k = hung.length, R = (.1 - .042 * t) * range(.85, 1.12), col = kinds[k % kinds.length];
+  const o = [p[0] * 1.02, p[1] - R * 1.15, p[2] * 1.02], mat = [col, 1, col === GOLD ? 1 : col === EGG ? .15 : .45];
+  if (k % 6 === 0) return star(o, R * 1.35, Math.PI/2 - Math.atan2(p[2], p[0]), col === EGG ? RED : GOLD, .9, 1, .12);
+  const prof = [];
+  for (let i = 0; i <= 16; i++) {
+    const a = i / 16 * Math.PI, y = -Math.cos(a);
+    prof.push(k % 5 === 0 ? [Math.sin(a) * R * (.82 - .2 * -y), y * R * 1.35] : [Math.sin(a) * R, y * R]);
+  }
+  lathe(o, prof, 26, ...mat);
+  const top = k % 5 === 0 ? R * 1.31 : R * .96;
+  lathe(o, [[R*.24, top], [R*.24, top + R*.22], [0, top + R*.24]], 12, GOLD, .9, 1);
+});
+
+{ // strings of gold beads, draped in scallops
+  const BEADS = small ? 420 : 620;
+  for (let i = 0; i < BEADS; i++) {
+    const s = i / BEADS, y = .56 + 2.7 * (1 - Math.pow(1 - s, .62)), a = -(1 - Math.pow(1 - s, .8)) * TAU * 6.3;
+    const sag = Math.abs(Math.sin(a * 4)), r = skin(y) * (.93 + .06 * sag), R = i % 6 ? .0165 : .026;
+    lathe([Math.cos(a) * r, y - .1 * (1 - sag) * (1 - .6 * s), Math.sin(a) * r],
+      [[0, -R], [R * .7, -R * .7], [R, 0], [R * .7, R * .7], [0, R]], 8, i % 6 ? GOLD : EGG, .9, i % 6 ? 1 : .2, .1);
+  }
+}
+
+const STAR = [0, 3.6, 0];
+star(STAR, .27, 0, [1, .62, .18], 1, 1, 1);
+
+[ // angle, distance, half sizes, yaw, paper, ribbon
+  [1.35, 1.02, .25, .19, .2, .35, RED, GOLD], [.62, 1.12, .17, .3, .17, -.3, EGG, RED],
+  [2.12, 1.1, .2, .13, .27, .9, PINE, GOLD], [1.75, 1.52, .13, .1, .13, -.5, GOLD, RED],
+  [.98, 1.55, .15, .09, .11, .5, INK, GOLD], [2.85, 1.06, .2, .24, .2, .2, EGG, GOLD],
+  [-.15, 1.08, .22, .17, .18, -.6, PINE, EGG], [3.75, 1.05, .24, .2, .2, .4, RED, EGG],
+  [4.6, 1.1, .2, .28, .2, -.2, INK, GOLD], [5.4, 1.08, .25, .16, .19, .7, EGG, RED],
+].forEach(([a, r, x, y, z, yaw, paper, bow]) => {
+  const o = [Math.cos(a) * r, y + .002, Math.sin(a) * r], shiny = bow === GOLD ? [.85, 1] : [.6, .2];
+  box(o, [x, y, z], yaw, paper, paper === GOLD ? .8 : .45, paper === GOLD ? 1 : 0);
+  box(o, [x * .16, y + .004, z + .004], yaw, bow, ...shiny);
+  box(o, [x + .004, y + .004, x * .16], yaw, bow, ...shiny);
+  const top = [o[0], o[1] + y, o[2]], S = Math.min(x, z) * .85;
+  for (let k = 0; k < 5; k++) {
+    const b = yaw + k / 5 * TAU, d = [Math.cos(b), 0, Math.sin(b)], w = [-d[2] * S * .2, 0, d[0] * S * .2];
+    strip(s => { const g = s * TAU, e = S * (.5 - .5 * Math.cos(g)); return [top[0] + d[0]*e, top[1] + S * (.32 * Math.sin(g) + .36 * (.5 - .5*Math.cos(g)) + .06), top[2] + d[2]*e]; }, () => w, 18, bow, ...shiny);
+  }
+});
+
+/* ---------- glowing sprites and snow: pos3 size color3 phase ---------- */
+const glows = [];
+lights.forEach((p, i) => glows.push(...p, i % 5 === 0 ? .15 : .115, ...(i % 7 === 3 ? [1, .2, .1] : i % 4 === 0 ? [1, .74, .46] : [1, .45, .11]), rnd() * TAU));
+glows.push(...STAR, 1.15, 1, .66, .26, -1);
+const flakes = [];
+for (let i = 0; i < (small ? 300 : 520); i++) {
+  const near = rnd() < .05;
+  flakes.push(range(-6, 6), range(0, 6), near ? range(2.5, 4.5) : range(-4, 2.5), near ? range(.05, .09) : range(.012, .032), 1, .93, .8, rnd() * TAU);
+}
+
+/* ---------- shaders ---------- */
+const COMMON = `#version 300 es
+precision highp float;
+uniform vec3 uCam; uniform vec2 uP, uO; uniform float uRot, uFlip, uOn, uT, uFade;
+const vec3 KEY = vec3(-.52,.62,.59);
+`;
+const VERT = COMMON + `
+vec4 proj(vec3 w){ vec3 v = w - uCam; float z = -v.z;
+  return vec4(v.xy*uP + uO*z, (z*40.3 - 2.*.3*40.)/39.7, z); }
+vec3 turn(vec3 p){ float c=cos(uRot), s=sin(uRot); return vec3(p.x*c+p.z*s, p.y, -p.x*s+p.z*c); }
+vec3 flip(vec3 p){ return vec3(p.x, p.y*uFlip, p.z); }
+float lit(float y){ return smoothstep(0., .3, uOn - y); }
+// thin out flecks behind the message so they are not read as Vietnamese accents
+float hush(vec2 ndc){ return uO.x > 0. ? 1. - .85*smoothstep(.1,-.1,ndc.x)*smoothstep(.2,0.,ndc.y) : 1.; }
+float sink(float y){ return uFlip < 0. ? exp(-y*.55) : 1.; }
+`;
+const FRAG = COMMON + `
+out vec4 o;
+vec3 film(vec3 c){ c *= uFade; c = c*(2.51*c+.03)/(c*(2.43*c+.59)+.14); return pow(clamp(c,0.,1.), vec3(1./2.2)); }
+float hash(vec2 p){ p = fract(p*vec2(123.34,456.21)); p += dot(p,p+45.32); return fract(p.x*p.y); }
+float noise(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f);
+  return mix(mix(hash(i),hash(i+vec2(1,0)),f.x), mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x), f.y); }
+float fbm(vec2 p){ return noise(p)*.5 + noise(p*2.1+7.)*.27 + noise(p*4.3+3.)*.15 + noise(p*9.1)*.08; }
+`;
+const program = (vs, fs) => {
+  const p = gl.createProgram();
+  for (const [type, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
+    const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+    gl.attachShader(p, s);
+  }
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  const loc = {};
+  for (let i = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i--;) { const n = gl.getActiveUniform(p, i).name; loc[n] = gl.getUniformLocation(p, n); }
+  return { p, loc };
+};
+
+const backdrop = program(VERT + `
+out vec2 q; out vec2 s;
+void main(){ vec2 c = vec2(gl_VertexID==1?3.:-1., gl_VertexID==2?3.:-1.);
+  s = c; q = (c-uO)/uP*uCam.z + vec2(0., uCam.y); gl_Position = vec4(c, .9999, 1.); }`, FRAG + `
+in vec2 q; in vec2 s;
+void main(){
+  float on = smoothstep(0., 3.8, uOn), n = fbm(q*1.7);
+  vec3 c = mix(vec3(.17,.006,.010), vec3(.018,.001,.004), smoothstep(.6, 5.4, length((q-vec2(0.,2.))*vec2(.85,1.))));
+  c *= .72 + .55*n;
+  vec2 m = q - vec2(0., 2.12); float d = length(m);
+  // gold leaf laid in squares, worn through to the lacquer at seams and rim
+  vec2 g = mat2(.966,.259,-.259,.966)*m*2.7 + .06*vec2(noise(q*6.), noise(q*6.+9.)), id = floor(g), f = abs(fract(g)-.5);
+  float seam = smoothstep(.5, .488, max(f.x,f.y) + .02*noise(q*30.));
+  float worn = smoothstep(.30, .42, fbm(q*5.+20.) + .1*seam);
+  float disc = smoothstep(1.68, 1.655, d + .03*noise(q*14.));
+  vec3 leaf = vec3(.50,.195,.026)*(.84+.2*hash(id+3.))*(.5+.6*fbm(q*3.+hash(id)*9.)+.38*noise(q*26.)*noise(q*61.)+.2*noise(q*9.));
+  leaf *= mix(.3, 1., on) * (1.25 - .42*d + .5*exp(-3.*length(m-vec2(-.75,.8))));
+  c = mix(c, leaf, disc*mix(.35, 1., worn)*mix(.72, 1., seam));
+  c += vec3(.3,.07,.018)*exp(-max(d-1.66,0.)*2.1)*(1.-disc)*mix(.15,.75,on);
+  // loose flecks of leaf
+  vec2 k = q*5.; vec2 ki = floor(k); float h = hash(ki+11.);
+  float fl = step(.93, h)*smoothstep(.13, .09, length(fract(k)-.5-.25*(vec2(hash(ki),hash(ki+5.))-.5)) + .07*noise(q*40.));
+  c += vec3(.5,.24,.05)*fl*(1.-disc)*(.25+.75*on)*.55*(uO.x > 0. ? 1. - smoothstep(.1,-.1,s.x)*smoothstep(.2,0.,s.y) : 1.);
+  o = vec4(film(c) + (hash(gl_FragCoord.xy)-.5)/90., 1.);
+}`);
+
+const fir = program(VERT + `
+layout(location=0) in vec3 aP; layout(location=1) in vec3 aD; layout(location=2) in vec3 aS;
+out vec3 vC;
+void main(){
+  vec3 p = turn(aP), d = turn(aD);
+  float tip = gl_VertexID==2 ? 1. : 0., sd = gl_VertexID==0 ? -1. : gl_VertexID==1 ? 1. : 0.;
+  vec3 view = normalize(uCam - p);
+  vec3 w = p + d*tip + normalize(cross(d, view))*sd*.0052;
+  gl_Position = proj(flip(w));
+  vec3 n = normalize(vec3(p.x, .35*length(p.xz)+.1, p.z)*1.4 + normalize(d)*.8);
+  float key = max(dot(n, KEY), 0.), rim = pow(1.-abs(dot(n, view)), 3.);
+  float occ = aS.y*aS.y;
+  vec3 alb = mix(mix(vec3(.003,.030,.019), vec3(.014,.085,.036), tip*.7+.3*aS.y), vec3(.50,.47,.40), aS.x*.8);
+  vec3 c = alb*(.06 + .95*key*occ + .16*occ) + alb*vec3(1.,.45,.14)*rim*occ*.8;
+  c += (alb*2.2 + vec3(.016,.010,.002))*vec3(1.,.55,.17)*min(aS.z,1.6)*lit(p.y)*1.7;
+  vC = c*sink(p.y);
+}`, FRAG + `in vec3 vC; void main(){ o = vec4(film(vC), 1.); }`);
+
+const glossy = program(VERT + `
+layout(location=0) in vec3 aP; layout(location=1) in vec3 aN; layout(location=2) in vec3 aC; layout(location=3) in vec3 aM;
+out vec3 vP, vN, vC, vM; out float vL;
+void main(){ if (aM.z > .5) { float a = .45*sin(uRot), c = cos(a), s = sin(a); // tree-top star sways, never edge-on
+    vP = vec3(aP.x*c+aP.z*s, aP.y, -aP.x*s+aP.z*c); vN = vec3(aN.x*c+aN.z*s, aN.y, -aN.x*s+aN.z*c);
+  } else { vP = turn(aP); vN = turn(aN); } vC = aC; vM = aM; vL = lit(aP.y); gl_Position = proj(flip(vP)); }`, FRAG + `
+in vec3 vP, vN, vC, vM; in float vL;
+vec3 room(vec3 r){
+  vec3 c = mix(vec3(.025,.004,.006), vec3(.22,.03,.028), smoothstep(-.4,.9,r.y));
+  vec3 u = normalize(cross(KEY, vec3(0,1,0))), v = cross(u, KEY); // window-shaped softbox
+  vec2 b = vec2(dot(r,u), dot(r,v)); float f = step(0., dot(r,KEY));
+  c += vec3(3.2,2.9,2.4)*f*smoothstep(.27,.23,abs(b.x))*smoothstep(.36,.32,abs(b.y))*smoothstep(.0,.02,abs(b.x)-.008);
+  c += vec3(.95,.42,.12)*exp(-abs(r.y+.05)*5.)*(.15+.85*vL)*.55;
+  vec2 a = vec2(atan(r.z,r.x)*4.5, r.y*7.); // echoes of fairy lights
+  c += vec3(2.6,1.3,.4)*smoothstep(.16,.02,length(fract(a)-.5))*step(.45,hash(floor(a)))*vL*.8;
+  return c;
+}
+void main(){
+  vec3 V = normalize(uCam - vP), N = normalize(vN); if (dot(N,V) < 0.) N = -N;
+  float fres = pow(1.-max(dot(N,V),0.), 4.), dif = max(dot(N,KEY),0.);
+  vec3 F = mix(vec3(.10), vC*1.25, vM.y); F += (1.-F)*fres*.7;
+  vec3 c = vC*(1.-.75*vM.y)*(.16 + .95*dif + vec3(.45,.22,.07)*vL);
+  c += room(reflect(-V,N))*F*vM.x;
+  c *= .72 + .28*smoothstep(-.6,.6,N.y);
+  c += vC*vM.z*vL*(.2 + .5*dif);
+  o = vec4(film(c*(uFlip<0. ? exp(-vP.y*.55) : 1.)), 1.);
+}`);
+
+const sprite = program(VERT + `
+uniform float uSnow;
+layout(location=0) in vec4 aP; layout(location=1) in vec4 aC;
+out vec2 vU; out vec4 vC;
+void main(){
+  vec2 u = vec2(gl_VertexID&1, gl_VertexID>>1)*2.-1.; vU = u; vec3 p; float k;
+  if (uSnow > .5) {
+    p = aP.xyz; p.y = mod(p.y - uT*(.16 + 5.*min(aP.w,.05)), 6.);
+    p.x += .22*sin(uT*.5 + aC.w); p.z += .15*cos(uT*.4 + aC.w*2.);
+    k = (aP.w > .045 ? .16 : .75)*smoothstep(0.,.25,p.y);
+  } else {
+    p = turn(aP.xyz); k = lit(aP.y);
+    if (aC.w < 0.) k *= .8 + .06*sin(uT*1.7) + 1.5*exp(-max(uOn-3.75,0.)*2.2);
+    else k *= .78 + .22*sin(uT*(1.1+fract(aC.w*3.7)*1.6) + aC.w*9.);
+    p += normalize(uCam - p)*.05;
+  }
+  vec4 c = proj(flip(p)); if (uSnow > .5) k *= hush(c.xy/c.w);
+  vC = vec4(aC.rgb, aC.w)*vec4(vec3(k*sink(p.y)), 1.);
+  c.xy += u*aP.w*uP; gl_Position = c;
+}`, FRAG + `
+uniform float uSnow; in vec2 vU; in vec4 vC;
+void main(){
+  float d = length(vU); if (d > 1.) discard; vec3 c;
+  if (uSnow > .5) c = vC.rgb*smoothstep(1., .25, d);
+  else {
+    float e = (1.-d)*(1.-d);
+    if (vC.a < 0.) { // star flare
+      vec2 a = abs(vU), r = abs(vec2(vU.x+vU.y, vU.x-vU.y))*.707;
+      float ray = exp(-a.x*70.)*exp(-a.y*3.) + exp(-a.y*70.)*exp(-a.x*3.) + .4*(exp(-r.x*80.)*exp(-r.y*6.)+exp(-r.y*80.)*exp(-r.x*6.));
+      c = vC.rgb*(e*e*.55 + ray*.75*(1.-d));
+    } else c = vC.rgb*e*.5 + (vC.rgb+.35*length(vC.rgb))*smoothstep(.24,.1,d);
+  }
+  o = vec4(c*uFade, uSnow > .5 ? max(c.r, 0.) : 0.);
+}`);
+
+const floorP = program(VERT + `
+out vec3 w;
+void main(){ vec2 u = vec2(gl_VertexID&1, gl_VertexID>>1); w = vec3(mix(-16.,16.,u.x), 0., mix(-11.,60.,u.y)); gl_Position = proj(w); }`, FRAG + `
+in vec3 w;
+void main(){
+  float d = length(w.xz), on = smoothstep(0., 3., uOn);
+  vec3 c = vec3(.030,.0025,.005)*(.7+.6*fbm(w.xz*1.3));
+  c += vec3(.20,.045,.012)*exp(-d*d*.22)*mix(.25,1.,on);
+  float a = mix(.52, .9, smoothstep(1.2, 6., d))*smoothstep(-9., 1., w.z);
+  o = vec4(film(c), a);
+}`);
+
+/* ---------- buffers ---------- */
+const vao = (data, sizes, divisor) => {
+  const v = gl.createVertexArray(), stride = sizes.reduce((a, b) => a + b) * 4;
+  gl.bindVertexArray(v);
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+  let off = 0;
+  sizes.forEach((s, i) => {
+    gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, s, gl.FLOAT, false, stride, off);
+    gl.vertexAttribDivisor(i, divisor); off += s * 4;
+  });
+  return v;
+};
+const vFir = vao(nData, [3, 3, 3], 1);
+const vSolid = vao(new Float32Array(solid), [3, 3, 3, 3], 0);
+const vGlow = vao(new Float32Array(glows), [4, 4], 1);
+const vSnow = vao(new Float32Array(flakes), [4, 4], 1);
+const vNone = gl.createVertexArray();
+
+/* ---------- camera: level lens, framed by shifting instead of tilting ---------- */
+const view = { cam: [0, 1.25, 8], P: [1, 1], O: [0, 0] };
+function resize() {
+  const dpr = Math.min(devicePixelRatio || 1, 2), W = innerWidth, H = innerHeight, asp = W / H;
+  canvas.width = W * dpr; canvas.height = H * dpr;
+  gl.viewport(0, 0, canvas.width, canvas.height);
+  const wide = asp >= 1.1, focal = 3.4;
+  // portrait: stand the tree just above the heading, however long the message is
+  const ground = wide ? -.64 : 1.13 - 2 * document.querySelector('h1').getBoundingClientRect().top / H;
+  const k = Math.min((.95 - ground) / 3.95, (wide ? .56 : .94) * asp / 1.66);
+  view.cam = [0, 1.25, focal / k];
+  view.P = [focal / asp, focal];
+  view.O = [wide ? .42 : 0, ground + 1.25 * k];
+}
+
+/* ---------- drawing ---------- */
+let rot = .3, spin = 0, time = 0, clock = 0, on = 9, fade = 1;
+function use(pr, flipY = 1) {
+  gl.useProgram(pr.p); const l = pr.loc;
+  gl.uniform3fv(l.uCam, view.cam); gl.uniform2fv(l.uP, view.P); gl.uniform2fv(l.uO, view.O);
+  gl.uniform1f(l.uRot, rot); gl.uniform1f(l.uFlip, flipY); gl.uniform1f(l.uOn, on);
+  gl.uniform1f(l.uT, time); gl.uniform1f(l.uFade, fade);
+  return l;
+}
+function tree(flipY) {
+  gl.disable(gl.BLEND); gl.depthMask(true);
+  use(glossy, flipY); gl.bindVertexArray(vSolid); gl.drawArrays(gl.TRIANGLES, 0, solid.length / 12);
+  use(fir, flipY); gl.bindVertexArray(vFir); gl.drawArraysInstanced(gl.TRIANGLES, 0, 3, N);
+  gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); gl.depthMask(false);
+  gl.uniform1f(use(sprite, flipY).uSnow, 0); gl.bindVertexArray(vGlow); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, glows.length / 8);
+}
+function draw() {
+  gl.depthMask(true); gl.clear(gl.DEPTH_BUFFER_BIT); gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL);
+  gl.disable(gl.BLEND); gl.depthMask(false);
+  use(backdrop); gl.bindVertexArray(vNone); gl.drawArrays(gl.TRIANGLES, 0, 3);
+  tree(-1); // reflection seen through the lacquer floor
+  gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+  use(floorP); gl.bindVertexArray(vNone); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  tree(1);
+  gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+  gl.uniform1f(use(sprite).uSnow, 1); gl.bindVertexArray(vSnow); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, flakes.length / 8);
+}
+
+let last = 0, held = false;
+function frame(now) {
+  const dt = Math.min((now - last) / 1000, .05); last = now;
+  time += dt; clock += dt;
+  fade = Math.min(1, clock / 1.2);
+  const u = Math.min(1, Math.max(0, (clock - .9) / 3.3));
+  on = clock < 4.2 ? 3.9 * u * u * (3 - 2 * u) : 3.9 + (clock - 4.2);
+  if (clock > 3.3) showText();
+  if (!held) { spin += (.14 - spin) * Math.min(1, dt * 1.6); rot += spin * dt; }
+  draw();
+  requestAnimationFrame(frame);
+}
+
+let px = 0, pt = 0;
+canvas.addEventListener('pointerdown', e => { held = true; px = e.clientX; pt = e.timeStamp; spin = 0; canvas.setPointerCapture(e.pointerId); });
+canvas.addEventListener('pointermove', e => {
+  if (!held) return;
+  const dx = (e.clientX - px) * .008, dt = Math.max(e.timeStamp - pt, 1) / 1000;
+  rot += dx; spin = Math.max(-6, Math.min(6, dx / dt)); px = e.clientX; pt = e.timeStamp;
+  if (still) draw();
+});
+for (const ev of ['pointerup', 'pointercancel']) canvas.addEventListener(ev, () => held = false);
+
+addEventListener('resize', () => { resize(); if (still) draw(); });
+resize();
+document.fonts.ready.then(() => { resize(); if (still) draw(); });
+if (still) { document.getElementById('again').remove(); showText(); draw(); }
+else {
+  document.getElementById('again').onclick = () => { clock = .9; };
+  requestAnimationFrame(t => { last = t; frame(t); });
+}
+})();
+</script>
+</body>
+</html>
